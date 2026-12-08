@@ -651,7 +651,7 @@ void CPlugin::LoadPerFrameEvallibVars(CState* pState)
 	*pState->var_pf_sx			= (double)pState->m_fStretchX.eval(-1);//GetTime());
 	*pState->var_pf_sy			= (double)pState->m_fStretchY.eval(-1);//GetTime());
 	// read-only:
-	*pState->var_pf_time		= (double)(GetTime() - m_fStartTime);
+	*pState->var_pf_time		= (double)GetMilkillaAnimTime();
 	*pState->var_pf_fps         = (double)GetFps();
 	*pState->var_pf_bass		= (double)mysound.imm_rel[0];
 	*pState->var_pf_mid			= (double)mysound.imm_rel[1];
@@ -2426,8 +2426,8 @@ void CPlugin::ComputeGridAlphaValues()
 
 
 	// warp stuff
-	float fWarpTime = GetTime() * m_pState->m_fWarpAnimSpeed;
-	float fWarpScaleInv = 1.0f / m_pState->m_fWarpScale.eval(GetTime());
+	float fWarpTime = GetMilkillaAnimTime() * m_pState->m_fWarpAnimSpeed;
+	float fWarpScaleInv = 1.0f / m_pState->m_fWarpScale.eval(GetMilkillaAnimTime());
 	float f[4];
 	f[0] = 11.68f + 4.0f*cosf(fWarpTime*1.413f + 10);
 	f[1] =  8.77f + 3.0f*cosf(fWarpTime*1.113f + 7);
@@ -2546,7 +2546,15 @@ void CPlugin::ComputeGridAlphaValues()
                     (float)ResolveChannelDecay(hasPerVertexCode ? *pState->var_pv_decay_b : frameDecay[2], scalarDecay)
                 };
 
-				float fZoom2 = powf(fZoom, powf(fZoomExp, m_vertinfo[n].rad*2.0f - 1.0f));
+				// Milkilla rates (multiplicadores; 1 = normal)
+				float fZoomR    = 1.0f + (fZoom - 1.0f) * m_rates.zoom;
+				float fZoomExpR = fZoomExp * m_rates.zoomExp;
+				float fRotR     = fRot * m_rates.rot;
+				float fWarpR    = fWarp * m_rates.wrap;
+				float fSXR      = 1.0f + (fSX - 1.0f) * m_rates.stretch;
+				float fSYR      = 1.0f + (fSY - 1.0f) * m_rates.stretch;
+
+				float fZoom2 = powf(fZoomR, powf(fZoomExpR, m_vertinfo[n].rad*2.0f - 1.0f));
 
 				// initial texcoords, w/built-in zoom factor
 				float fZoom2Inv = 1.0f/fZoom2;
@@ -2568,24 +2576,24 @@ void CPlugin::ComputeGridAlphaValues()
                     //m_verts[n].ts = v_orig + texel_offset_y;
 
 				// stretch on X, Y:
-				u = (u - fCX)/fSX + fCX;
-				v = (v - fCY)/fSY + fCY;
+				u = (u - fCX)/fSXR + fCX;
+				v = (v - fCY)/fSYR + fCY;
 
 				// warping:
 				//if (fWarp > 0.001f || fWarp < -0.001f)
 				//{
-					u += fWarp*0.0035f*sinf(fWarpTime*0.333f + fWarpScaleInv*(m_verts[n].x*f[0] - m_verts[n].y*f[3]));
-					v += fWarp*0.0035f*cosf(fWarpTime*0.375f - fWarpScaleInv*(m_verts[n].x*f[2] + m_verts[n].y*f[1]));
-					u += fWarp*0.0035f*cosf(fWarpTime*0.753f - fWarpScaleInv*(m_verts[n].x*f[1] - m_verts[n].y*f[2]));
-					v += fWarp*0.0035f*sinf(fWarpTime*0.825f + fWarpScaleInv*(m_verts[n].x*f[0] + m_verts[n].y*f[3]));
+					u += fWarpR*0.0035f*sinf(fWarpTime*0.333f + fWarpScaleInv*(m_verts[n].x*f[0] - m_verts[n].y*f[3]));
+					v += fWarpR*0.0035f*cosf(fWarpTime*0.375f - fWarpScaleInv*(m_verts[n].x*f[2] + m_verts[n].y*f[1]));
+					u += fWarpR*0.0035f*cosf(fWarpTime*0.753f - fWarpScaleInv*(m_verts[n].x*f[1] - m_verts[n].y*f[2]));
+					v += fWarpR*0.0035f*sinf(fWarpTime*0.825f + fWarpScaleInv*(m_verts[n].x*f[0] + m_verts[n].y*f[3]));
 				//}
 
 				// rotation:
 				float u2 = u - fCX;
 				float v2 = v - fCY;
 
-				float cos_rot = cosf(fRot);
-				float sin_rot = sinf(fRot);
+				float cos_rot = cosf(fRotR);
+				float sin_rot = sinf(fRotR);
 				u = u2*cos_rot - v2*sin_rot + fCX;
 				v = u2*sin_rot + v2*cos_rot + fCY;
 
@@ -3373,7 +3381,7 @@ void CPlugin::UpdateShapeTextureCaptures(IDirect3DDevice9* device)
 
 void CPlugin::LoadCustomShapePerFrameEvallibVars(CState* pState, int i, int instance)
 {
-	*pState->m_shape[i].var_pf_time		= (double)(GetTime() - m_fStartTime);
+	*pState->m_shape[i].var_pf_time		= (double)GetMilkillaAnimTime();
 	*pState->m_shape[i].var_pf_frame	= (double)GetFrame();
 	*pState->m_shape[i].var_pf_fps      = (double)GetFps();
 	*pState->m_shape[i].var_pf_progress = (GetTime() - m_fPresetStartTime) / (m_fNextPresetTime - m_fPresetStartTime);
@@ -3423,7 +3431,7 @@ void CPlugin::LoadCustomShapePerFrameEvallibVars(CState* pState, int i, int inst
 
 void CPlugin::LoadCustomWavePerFrameEvallibVars(CState* pState, int i)
 {
-	*pState->m_wave[i].var_pf_time		= (double)(GetTime() - m_fStartTime);
+	*pState->m_wave[i].var_pf_time		= (double)GetMilkillaAnimTime();
 	*pState->m_wave[i].var_pf_frame		= (double)GetFrame();
 	*pState->m_wave[i].var_pf_fps       = (double)GetFps();
 	*pState->m_wave[i].var_pf_progress  = (GetTime() - m_fPresetStartTime) / (m_fNextPresetTime - m_fPresetStartTime);
@@ -5955,7 +5963,7 @@ void CPlugin::ApplyShaderParams(CShaderParams* p, LPD3DXCONSTANTTABLE pCT, CStat
 
     float time_since_preset_start = GetTime() - pState->GetPresetStartTime();
     float time_since_preset_start_wrapped = time_since_preset_start - (int)(time_since_preset_start/10000)*10000;
-    double time = GetTime() - m_fStartTime;
+    double time = (double)GetMilkillaAnimTime();
     float progress = (GetTime() - m_fPresetStartTime) / (m_fNextPresetTime - m_fPresetStartTime);
     float mip_x = logf((float)GetWidth())/logf(2.0f);
     float mip_y = logf((float)GetWidth())/logf(2.0f);
@@ -5987,7 +5995,7 @@ void CPlugin::ApplyShaderParams(CShaderParams* p, LPD3DXCONSTANTTABLE pCT, CStat
     D3DXHANDLE* h = p->const_handles;
     if (h[0]) pCT->SetVector( lpDevice, h[0], &D3DXVECTOR4( aspect_x, aspect_y, 1.0f/aspect_x, 1.0f/aspect_y ));
     if (h[1]) pCT->SetVector( lpDevice, h[1], &D3DXVECTOR4( aspect_x_sd, aspect_y_sd, 1.0f/aspect_x_sd, 1.0f/aspect_y_sd ));
-    if (h[2]) pCT->SetVector( lpDevice, h[2], &D3DXVECTOR4(GetTime(), GetFps(), (float)GetFrame(), progress));
+    if (h[2]) pCT->SetVector( lpDevice, h[2], &D3DXVECTOR4(GetMilkillaAnimTime(), GetFps(), (float)GetFrame(), progress));
     if (h[3]) pCT->SetVector( lpDevice, h[3], &D3DXVECTOR4(mysound.imm_rel[0], mysound.imm_rel[1], mysound.imm_rel[2], 0.3333f*(mysound.imm_rel[0]+mysound.imm_rel[1]+mysound.imm_rel[2]) ));
     if (h[4]) pCT->SetVector( lpDevice, h[4], &D3DXVECTOR4(mysound.avg_rel[0], mysound.avg_rel[1], mysound.avg_rel[2], 0.3333f*(mysound.avg_rel[0]+mysound.avg_rel[1]+mysound.avg_rel[2]) ));
     if (h[5]) pCT->SetVector( lpDevice, h[5], &D3DXVECTOR4( blur_max[0]-blur_min[0], blur_min[0], blur_max[1]-blur_min[1], blur_min[1] ));

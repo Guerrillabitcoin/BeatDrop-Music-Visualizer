@@ -37,6 +37,7 @@ OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 // =========================================================
 
 #include "pluginshell.h"
+#include "milkilla_rates.h"
 #include "md_defines.h"
 #include "menu.h"
 #include "support.h"
@@ -616,6 +617,13 @@ public:
         bool		m_bPresetLockedByUser;
         bool		m_bPresetLockedByCode;
         float		m_fAnimTime;
+        // Milkilla rates bridge (MMF Local\MilkillaBeatDropRates)
+        MilkillaRatesReader m_milkillaRatesReader;
+        MilkillaRates       m_rates;              // last Poll(); defaults 1.0
+        double              m_milkillaAnimTime = 0.0;   // AnimSpeed clock (not GetTime)
+        double              m_milkillaAnimPrevReal = -1.0;
+        float GetMilkillaAnimTime() const { return (float)m_milkillaAnimTime; }
+
         float		m_fStartTime;
         float		m_fPresetStartTime;
         float		m_fNextPresetTime;

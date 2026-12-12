@@ -293,8 +293,16 @@ public:
         float c = cosf(s.angle), sn = sinf(s.angle);
         float xr = (x * c - y * sn) / s.zoom;
         float yr = (x * sn + y * c) / s.zoom;
-        u = xr / w + 0.5f - s.offX;
-        v = yr / h + 0.5f - s.offY;
+        u = Fold(xr / w + 0.5f - s.offX);
+        v = Fold(yr / h + 0.5f - s.offY);
+    }
+
+    // t100b: al desplazar / alejar / rotar, lo que queda fuera de la imagen se ve en espejo
+    // (antes podia salir blanco o con cortes segun el preset).
+    static float Fold(float t) {
+        float m = fmodf(t, 2.f);
+        if (m < 0.f) m += 2.f;
+        return m > 1.f ? 2.f - m : m;
     }
 
 private:

@@ -38,6 +38,7 @@ OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "pluginshell.h"
 #include "milkilla_rates.h"
+#include "milkilla_fx.h"
 #include "md_defines.h"
 #include "menu.h"
 #include "support.h"
@@ -623,6 +624,11 @@ public:
         double              m_milkillaAnimTime = 0.0;   // AnimSpeed clock (not GetTime)
         double              m_milkillaAnimPrevReal = -1.0;
         float GetMilkillaAnimTime() const { return (float)m_milkillaAnimTime; }
+        // Milkilla FX en directo (MMF Local\MilkillaBeatDropFx / Fx2): color, geometria y caleidoscopio del pase composite
+        MilkillaFxReader    m_milkillaFxReader;
+        MilkillaFxEngine    m_milkillaFx;
+        double              m_milkillaFxPrevReal = -1.0;
+        bool                m_bMilkillaFxInject = true;   // false = compilar el composite sin el codigo FX (reintento)
 
         float		m_fStartTime;
         float		m_fPresetStartTime;

@@ -6548,6 +6548,26 @@ void CPlugin::ShowToUser_Shaders(int nPass, bool bAlphaBlend, bool bFlipAlpha, b
 
         ApplyShaderParams( &(si->params), si->CT, state );
 
+        // Milkilla FX: constantes del composite (siempre, aunque esten en neutro: el shader las usa).
+        const MilkillaFxState& mkfx = m_milkillaFx.State();
+        const float mkW = (float)GetWidth(), mkH = (float)GetHeight();
+        if (si->CT)
+        {
+            const float mkMin = max(1.0f, min(mkW, mkH));
+            D3DXVECTOR4 mk0(mkfx.kaleidoN, mkfx.pixelCells, max(1.0f, mkW) / mkMin, max(1.0f, mkH) / mkMin);
+            D3DXVECTOR4 mk1(mkfx.bright, mkfx.contrast, mkfx.sat, mkfx.invert);
+            D3DXVECTOR4 mk2(mkfx.hue[0][0], mkfx.hue[0][1], mkfx.hue[0][2], 0);
+            D3DXVECTOR4 mk3(mkfx.hue[1][0], mkfx.hue[1][1], mkfx.hue[1][2], 0);
+            D3DXVECTOR4 mk4(mkfx.hue[2][0], mkfx.hue[2][1], mkfx.hue[2][2], 0);
+            D3DXVECTOR4 mk5(mkfx.flash, mkfx.dimmer, 0, 0);
+            si->CT->SetVector(lpDevice, "_mk_c0", &mk0);
+            si->CT->SetVector(lpDevice, "_mk_c1", &mk1);
+            si->CT->SetVector(lpDevice, "_mk_c2", &mk2);
+            si->CT->SetVector(lpDevice, "_mk_c3", &mk3);
+            si->CT->SetVector(lpDevice, "_mk_c4", &mk4);
+            si->CT->SetVector(lpDevice, "_mk_c5", &mk5);
+        }
+
         // Hurl the triangles at the video card.
         // We're going to un-index it, so that we don't stress any crappy (AHEM intel g33)
         //  drivers out there.  Not a big deal - only ~800 polys / 24kb of data.
@@ -6565,7 +6585,12 @@ void CPlugin::ShowToUser_Shaders(int nPass, bool bAlphaBlend, bool bFlipAlpha, b
             {
                 // copy 3 verts
                 for (int j=0; j<3; j++)
-                    tempv[i++] = m_comp_verts[ m_comp_indices[src_idx++] ];
+                {
+                    tempv[i] = m_comp_verts[ m_comp_indices[src_idx++] ];
+                    // Milkilla FX: zoom / rotar / giro / desplazar / temblor / espejo / ondas / ojo de pez
+                    MilkillaFxEngine::TransformUV(mkfx, tempv[i].tu, tempv[i].tv, mkW, mkH);
+                    i++;
+                }
                 if (bCullTiles)
                 {
                     DWORD d1 = (tempv[i-3].Diffuse >> 24);

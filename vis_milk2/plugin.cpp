@@ -4202,7 +4202,18 @@ bool CPlugin::RecompilePShader(const char* szShadersText, PShaderInfo *si, int s
 		}
 
     if (!LoadShaderFromMemory( szShadersText, "PS", ver, &si->CT, (void**)&si->ptr, shaderType, bHardErrors, bCompileOnly))
-        return false;
+    {
+        // Milkilla FX: si el composite no compila con los efectos, compilarlo tal cual (sin FX de color/caleido).
+        if (shaderType != SHADER_COMP || !m_bMilkillaFxInject)
+            return false;
+        SafeRelease(si->CT);
+        SafeRelease(si->ptr);
+        m_bMilkillaFxInject = false;
+        const bool ok = LoadShaderFromMemory( szShadersText, "PS", ver, &si->CT, (void**)&si->ptr, shaderType, bHardErrors, bCompileOnly);
+        m_bMilkillaFxInject = true;
+        if (!ok)
+            return false;
+    }
 
     if (!bCompileOnly)
     {
@@ -4934,8 +4945,14 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
                                  "#define hue_shader _vDiffuse.xyz\n";
     const char szWarpParams[] = "float4 _vDiffuse : COLOR, float4 _uv : TEXCOORD0, float2 _rad_ang : TEXCOORD1, out float4 _return_value : COLOR0";
     const char szCompParams[] = "float4 _vDiffuse : COLOR, float2 _uv : TEXCOORD0, float2 _rad_ang : TEXCOORD1, out float4 _return_value : COLOR0";
-    const char szFirstLine[]  = "    float3 ret = 0;";
-    const char szLastLine[]   = "    _return_value = float4(ret.xyz, _vDiffuse.w);";
+    const char szFirstLine0[] = "    float3 ret = 0;";
+    const char szLastLine0[]  = "    _return_value = float4(ret.xyz, _vDiffuse.w);";
+    // Milkilla FX: solo en el composite de pixel shader, y solo si no estamos en el reintento sin FX.
+    const bool bMilkillaFx = m_bMilkillaFxInject && shaderType == SHADER_COMP && szProfile[0] == 'p';
+    std::string milkFirst = std::string(szFirstLine0) + (bMilkillaFx ? std::string("\n") + kMilkillaFxCompFirst : std::string());
+    std::string milkLast = (bMilkillaFx ? std::string(kMilkillaFxCompLast) : std::string()) + szLastLine0;
+    const char* szFirstLine = milkFirst.c_str();
+    const char* szLastLine = milkLast.c_str();
 
     char szWhichShader[64];
     switch(shaderType)
@@ -4980,6 +4997,11 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
     {
         lstrcpy(&szShaderText[writePos], szCompDefines);
         writePos += lstrlen(szCompDefines);
+        if (bMilkillaFx)
+        {
+            lstrcpy(&szShaderText[writePos], kMilkillaFxCompDecl);
+            writePos += lstrlen(kMilkillaFxCompDecl);
+        }
     }
 
     // paste in the shader itself - converting LCC's to 13+10's.
@@ -5166,6 +5188,13 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
             }
         }
 
+        if (failed && bMilkillaFx)
+        {
+            // Con el codigo FX no compila (p. ej. limite de instrucciones de ps_2_0):
+            // RecompilePShader lo reintenta sin FX. Sin mensaje de error en pantalla.
+            SafeRelease(m_pShaderCompileErrors);
+            return false;
+        }
         if (failed)
         {
             wchar_t temp[1024];
@@ -5482,6 +5511,14 @@ void CPlugin::MyRenderFn(int redraw)
 
         // Milkilla rates: poll MMF once per new frame; advance anim clock by dt*anim
         m_rates = m_milkillaRatesReader.Poll(GetPluginWindow());
+        // Milkilla FX: valores del panel -> estado del frame (giro, strobe, temblor...)
+        {
+            MilkillaFxRaw fxRaw = m_milkillaFxReader.Poll(GetPluginWindow());
+            double fxNow = (double)GetTime();
+            float fxDt = (m_milkillaFxPrevReal < 0.0) ? 0.0f : (float)(fxNow - m_milkillaFxPrevReal);
+            m_milkillaFxPrevReal = fxNow;
+            m_milkillaFx.Update(fxRaw, fxDt, mysound.imm_rel[0]);
+        }
         {
             double now = (double)GetTime();
             if (m_milkillaAnimPrevReal < 0.0)

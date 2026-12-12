@@ -5481,7 +5481,7 @@ void CPlugin::MyRenderFn(int redraw)
         m_prev_time = GetTime(); // note: m_prev_time is not for general use!
 
         // Milkilla rates: poll MMF once per new frame; advance anim clock by dt*anim
-        m_rates = m_milkillaRatesReader.Poll();
+        m_rates = m_milkillaRatesReader.Poll(GetPluginWindow());
         {
             double now = (double)GetTime();
             if (m_milkillaAnimPrevReal < 0.0)

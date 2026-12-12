@@ -210,10 +210,14 @@ public:
         if (strobe < 0.10f) { s.flash = 0.f; m_strobePhase = 0.f; }
         else if (synced >= 0.f) { s.flash = synced; }
         else {
+            // t100b: mas suave. Curva al cuadrado (la primera mitad del strip es sutil), 1..8 Hz,
+            // y cada destello cae en rampa en vez de ser un bloque cuadrado.
             float k = (strobe - 0.10f) / 0.90f;                           // 0..1
-            float hz = 1.f * powf(12.f, k);                               // 1 .. 12 Hz
+            float hz = 1.f * powf(8.f, k);                                // 1 .. 8 Hz
             m_strobePhase = fmodf(m_strobePhase + hz * dt, 1.f);
-            s.flash = m_strobePhase < 0.25f ? (0.30f + 0.30f * k) : 0.f;  // destello 0.3 .. 0.6
+            float peak = StrobePeak(k);
+            float d = 1.f - m_strobePhase / 0.22f;                        // cae en el 22 % del ciclo
+            s.flash = d > 0.f ? peak * d : 0.f;
         }
         float shake = v[MKFX_SHAKE];
         float kick = bass - 1.f; if (kick < 0.f) kick = 0.f; if (kick > 2.f) kick = 2.f;
@@ -233,6 +237,12 @@ public:
     }
 
     const MilkillaFxState& State() const { return m_state; }
+
+    // t100b: intensidad del destello segun el strip (0..1): 0.08 .. 0.45 con curva al cuadrado.
+    static float StrobePeak(float k) {
+        if (k < 0.f) k = 0.f; if (k > 1.f) k = 1.f;
+        return 0.08f + 0.37f * k * k;
+    }
 
     // t100: destello a tempo. El panel publica la fase del compas medida en el instante clockQpc y el BPM;
     // aqui se extrapola con el mismo reloj (QueryPerformanceCounter es comun a todos los procesos).
@@ -256,8 +266,7 @@ public:
         double t = p * pulseSec;                               // segundos desde el ultimo golpe
         double tau = pulseSec * 0.22; if (tau > 0.06) tau = 0.06; if (tau < 0.012) tau = 0.012;
         if (t > tau * 4.0) return 0.f;
-        float peak = 0.30f + 0.40f * k;                        // 0.3 .. 0.7
-        return peak * (float)exp(-t / tau);
+        return StrobePeak(k) * (float)exp(-t / tau);
     }
 
     // Transforma una coordenada de textura (u,v en 0..1) del pase composite. w,h = tamano de la ventana.
@@ -316,7 +325,7 @@ private:
 // Constantes: _mk_c0 = (caleido N, celdas pixel, aspecto x, aspecto y)
 //             _mk_c1 = (brillo, contraste, saturacion, invertir)
 //             _mk_c2/_mk_c3/_mk_c4 = filas de la matriz de tono
-//             _mk_c5 = (flash, master, 0, 0)
+//             _mk_c5 = (flash, master, 0, 0)   flash = subida de brillo (no blanco)
 static const char kMilkillaFxCompDecl[] =
     "float4 _mk_c0;\n"
     "float4 _mk_c1;\n"
@@ -346,5 +355,5 @@ static const char kMilkillaFxCompLast[] =
     "        _mkc = lerp(dot(_mkc, float3(0.299, 0.587, 0.114)).xxx, _mkc, _mk_c1.z);\n"
     "        _mkc = float3(dot(_mkc, _mk_c2.xyz), dot(_mkc, _mk_c3.xyz), dot(_mkc, _mk_c4.xyz));\n"
     "        _mkc = lerp(_mkc, 1 - _mkc, _mk_c1.w);\n"
-    "        ret = (_mkc + _mk_c5.x) * _mk_c5.y;\n"
+    "        ret = (_mkc * (1.0 + 1.6 * _mk_c5.x) + 0.12 * _mk_c5.x) * _mk_c5.y;\n"
     "    }\n";

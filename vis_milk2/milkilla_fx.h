@@ -1,5 +1,5 @@
 // milkilla_fx.h — efectos VJ en directo para VisualizadorDrop (fork BeatDrop, BSD-3-Clause).
-// El panel Milkilla escribe 18 valores 0..1 (los strips de las paginas Color / Geometria / FX del Maschine Jam) en
+// El panel Milkilla escribe 18 valores 0..1 (+4 del reloj musical desde t100) (los strips de las paginas Color / Geometria / FX del Maschine Jam) en
 //   Local\MilkillaBeatDropFx   (deck 1)   o   Local\MilkillaBeatDropFx2   (deck 2)
 // Escritor C#: MilkillaDropVJ-bars\Services\BeatDropFxChannel.cs
 //
@@ -27,7 +27,8 @@ struct MilkillaFxV1 {
     uint64_t writerTickMs;   // 24
     uint64_t readerTickMs;   // 32  el visualizador escribe GetTickCount64() cada frame
     float v[24];             // 40  valores 0..1 (ver MilkillaFxIndex)
-    uint8_t pad[120];        // 136
+    uint64_t clockQpc;       // 136 t100: instante (QueryPerformanceCounter) de la fase del reloj del panel
+    uint8_t pad[112];        // 144
 };
 #pragma pack(pop)
 static_assert(sizeof(MilkillaFxV1) == 256, "MilkillaFxV1 debe medir 256 bytes");
@@ -36,6 +37,11 @@ enum MilkillaFxIndex {
     MKFX_BRIGHT = 0, MKFX_CONTRAST, MKFX_SAT, MKFX_HUE, MKFX_INVERT, MKFX_MASTER,      // pagina Color (A / E)
     MKFX_ZOOM, MKFX_ROTATE, MKFX_SPIN, MKFX_KALEIDO, MKFX_MIRROR, MKFX_PIXEL,          // pagina Geometria (C / G)
     MKFX_STROBE, MKFX_SHAKE, MKFX_POSX, MKFX_POSY, MKFX_WAVE, MKFX_BULGE,              // pagina FX (D / H)
+    // t100: reloj musical del panel (strobe a tempo). Paneles antiguos dejan esto a 0 = sin cambios.
+    MKFX_SYNC,      // 18  1 = el strobe sigue el reloj del panel
+    MKFX_BARPHASE,  // 19  fase dentro del compas (0..1) en el instante clockQpc
+    MKFX_BPM,       // 20  BPM / 300
+    MKFX_DIV,       // 21  division / 8: 0 negra, 1 corchea, 2 semicorchea, 3 blanca, 4 solo el 1
     MKFX_COUNT
 };
 
@@ -43,12 +49,14 @@ enum MilkillaFxIndex {
 static const float kMilkillaFxNeutral[MKFX_COUNT] = {
     0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 1.0f,
     0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f,
-    0.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0.5f
+    0.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0.5f,
+    0.0f, 0.0f, 0.0f, 0.0f
 };
 
 struct MilkillaFxRaw {
     float v[MKFX_COUNT];
     bool connected = false;
+    uint64_t clockQpc = 0;   // t100
     MilkillaFxRaw() { memcpy(v, kMilkillaFxNeutral, sizeof(v)); }
 };
 
@@ -83,6 +91,7 @@ public:
             if (!(x == x)) x = kMilkillaFxNeutral[i];
             out.v[i] = x < 0.f ? 0.f : (x > 1.f ? 1.f : x);
         }
+        out.clockQpc = snap.clockQpc;
         out.connected = true;
         m_view->readerPid = GetCurrentProcessId();
         m_view->readerTickMs = GetTickCount64();
@@ -196,7 +205,10 @@ public:
         // --- FX ---
         // Strobe: zona muerta al principio del strip (rozarlo no lo enciende), destello mas suave y corto.
         float strobe = v[MKFX_STROBE];
+        float synced = -1.f;
+        if (strobe >= 0.10f && v[MKFX_SYNC] > 0.5f) synced = SyncedFlash(r, (strobe - 0.10f) / 0.90f);
         if (strobe < 0.10f) { s.flash = 0.f; m_strobePhase = 0.f; }
+        else if (synced >= 0.f) { s.flash = synced; }
         else {
             float k = (strobe - 0.10f) / 0.90f;                           // 0..1
             float hz = 1.f * powf(12.f, k);                               // 1 .. 12 Hz
@@ -221,6 +233,32 @@ public:
     }
 
     const MilkillaFxState& State() const { return m_state; }
+
+    // t100: destello a tempo. El panel publica la fase del compas medida en el instante clockQpc y el BPM;
+    // aqui se extrapola con el mismo reloj (QueryPerformanceCounter es comun a todos los procesos).
+    // Devuelve -1 si el reloj no es valido (se usa entonces el strobe libre de siempre).
+    static float SyncedFlash(const MilkillaFxRaw& r, float k) {
+        const float* v = r.v;
+        float bpm = v[MKFX_BPM] * 300.f;
+        if (bpm < 40.f || bpm > 260.f || r.clockQpc == 0) return -1.f;
+        LARGE_INTEGER now, freq;
+        if (!QueryPerformanceCounter(&now) || !QueryPerformanceFrequency(&freq) || freq.QuadPart <= 0) return -1.f;
+        double dt = (double)((int64_t)now.QuadPart - (int64_t)r.clockQpc) / (double)freq.QuadPart;
+        if (dt < -0.5 || dt > 2.0) return -1.f;   // panel parado o reloj viejo
+        double barSec = 240.0 / bpm;
+        double barPhase = v[MKFX_BARPHASE] + dt / barSec;
+        barPhase -= floor(barPhase);
+        int div = (int)floorf(v[MKFX_DIV] * 8.f + 0.5f);
+        double pulses = div == 1 ? 8.0 : div == 2 ? 16.0 : div == 3 ? 2.0 : div == 4 ? 1.0 : 4.0;
+        double p = barPhase * pulses;
+        p -= floor(p);
+        double pulseSec = barSec / pulses;
+        double t = p * pulseSec;                               // segundos desde el ultimo golpe
+        double tau = pulseSec * 0.22; if (tau > 0.06) tau = 0.06; if (tau < 0.012) tau = 0.012;
+        if (t > tau * 4.0) return 0.f;
+        float peak = 0.30f + 0.40f * k;                        // 0.3 .. 0.7
+        return peak * (float)exp(-t / tau);
+    }
 
     // Transforma una coordenada de textura (u,v en 0..1) del pase composite. w,h = tamano de la ventana.
     static void TransformUV(const MilkillaFxState& s, float& u, float& v, float w, float h) {

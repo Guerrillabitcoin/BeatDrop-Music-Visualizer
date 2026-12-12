@@ -1704,6 +1704,7 @@ int StartThreads(HINSTANCE instance) {
         const int uploadResult = RunBeatDropLyricsUploadHelper(szCmdLine);
         if (uploadResult >= 0)
             return uploadResult;
+        MilkillaLog::Install(); // Milkilla: registro de caidas en logs\beatdrop.log + minidump
         api_orig_hinstance = hInstance;
 		// SPOUT
 		if (g_plugin.CheckForDirectX9c())

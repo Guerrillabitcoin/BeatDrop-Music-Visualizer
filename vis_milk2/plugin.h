@@ -39,6 +39,7 @@ OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include "pluginshell.h"
 #include "milkilla_rates.h"
 #include "milkilla_fx.h"
+#include "milkilla_log.h"
 #include "md_defines.h"
 #include "menu.h"
 #include "support.h"

@@ -14,6 +14,7 @@
 #include <cstring>
 #include <cmath>
 #include <cwchar>
+#include "milkilla_log.h"
 
 #pragma pack(push, 1)
 struct MilkillaFxV1 {
@@ -127,6 +128,7 @@ private:
         if (d == 0) d = (m_deck != 0) ? m_deck : DeckFromEnv();
         if (d != m_deck) {
             Close();
+            MilkillaLog::Write(L"canal de efectos: deck %d (antes %d)", d, m_deck);
             m_deck = d;
             m_lastTry = 0;
         }
@@ -192,12 +194,14 @@ public:
         s.pixelCells = v[MKFX_PIXEL] < 0.02f ? 0.f : 260.f * powf(12.f / 260.f, v[MKFX_PIXEL]);
 
         // --- FX ---
+        // Strobe: zona muerta al principio del strip (rozarlo no lo enciende), destello mas suave y corto.
         float strobe = v[MKFX_STROBE];
-        if (strobe < 0.02f) { s.flash = 0.f; m_strobePhase = 0.f; }
+        if (strobe < 0.10f) { s.flash = 0.f; m_strobePhase = 0.f; }
         else {
-            float hz = 1.f * powf(16.f, strobe);                          // 1 .. 16 Hz
+            float k = (strobe - 0.10f) / 0.90f;                           // 0..1
+            float hz = 1.f * powf(12.f, k);                               // 1 .. 12 Hz
             m_strobePhase = fmodf(m_strobePhase + hz * dt, 1.f);
-            s.flash = m_strobePhase < 0.35f ? 1.f : 0.f;
+            s.flash = m_strobePhase < 0.25f ? (0.30f + 0.30f * k) : 0.f;  // destello 0.3 .. 0.6
         }
         float shake = v[MKFX_SHAKE];
         float kick = bass - 1.f; if (kick < 0.f) kick = 0.f; if (kick > 2.f) kick = 2.f;

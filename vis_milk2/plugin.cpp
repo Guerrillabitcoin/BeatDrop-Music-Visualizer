@@ -4211,6 +4211,8 @@ bool CPlugin::RecompilePShader(const char* szShadersText, PShaderInfo *si, int s
         m_bMilkillaFxInject = false;
         const bool ok = LoadShaderFromMemory( szShadersText, "PS", ver, &si->CT, (void**)&si->ptr, shaderType, bHardErrors, bCompileOnly);
         m_bMilkillaFxInject = true;
+        MilkillaLog::Write(L"FX: el composite (%S) no compila con los efectos de color/caleido; %s sin ellos: %s",
+            ver, ok ? L"compilado" : L"TAMPOCO compila", MilkillaLog::LastPreset());
         if (!ok)
             return false;
     }
@@ -7519,7 +7521,17 @@ LRESULT CPlugin::MyWindowProc(HWND hWnd, unsigned uMsg, WPARAM wParam, LPARAM lP
      return 0;
 
      case WM_DROPFILES:
-         LoadPresetFilesViaDragAndDrop(wParam);
+         // Milkilla: un preset que lance una excepcion al cargarse no debe tumbar la deck en directo.
+         try
+         {
+             LoadPresetFilesViaDragAndDrop(wParam);
+         }
+         catch (...)
+         {
+             MilkillaLog::Write(L"ERROR excepcion al cargar el preset arrastrado (capturada, la deck sigue): %s", MilkillaLog::LastPreset());
+             wchar_t msg[] = L"Milkilla: error al cargar el preset arrastrado (ignorado, la deck sigue).";
+             g_plugin.AddErrorNotif(msg);
+         }
      return 0;
 
      case WM_LBUTTONDOWN:
@@ -11060,6 +11072,12 @@ void CPlugin::LoadPreset(const wchar_t *szPresetFilename, float fBlendTime)
 {
     if (!szPresetFilename || !szPresetFilename[0])
         return;
+    {
+        // Milkilla: ultimo preset en el registro (sale en la linea de CAIDA si la deck se cae)
+        MilkillaLog::SetLastPreset(szPresetFilename);
+        const wchar_t* shortName = wcsrchr(szPresetFilename, L'\\');
+        MilkillaLog::Write(L"carga %s (fundido %.1f s)", shortName ? shortName + 1 : szPresetFilename, fBlendTime);
+    }
 
     // Use the extended Windows path form for presets beyond MAX_PATH.
     std::wstring presetPath(szPresetFilename);
@@ -13374,15 +13392,29 @@ void CPlugin::SaveShaderBytecodeToFile(ID3DXBuffer* pShaderByteCode, uint32_t ch
     std::ostringstream filePath;
     filePath << cacheDir << "\\" << prefix << "-" << std::hex << std::uppercase << m_dwShaderFlags << "-" << checksum << ".shader";
 
-    std::ofstream outFile(filePath.str(), std::ios::binary);
-    if (outFile.is_open()) {
+    // Milkilla: varias decks comparten esta carpeta. Escribir en un temporal propio y renombrar al final,
+    // para que otra deck nunca lea un .shader a medio escribir.
+    const std::string finalPath = filePath.str();
+    std::ostringstream tmpPath;
+    tmpPath << finalPath << ".tmp" << GetCurrentProcessId();
+    {
+        std::ofstream outFile(tmpPath.str(), std::ios::binary);
+        if (!outFile.is_open())
+            return;
         outFile.write(
             static_cast<const char*>(pShaderByteCode->GetBufferPointer()),
             pShaderByteCode->GetBufferSize()
         );
         outFile.flush();
-        outFile.close();
+        if (!outFile.good())
+        {
+            outFile.close();
+            DeleteFileA(tmpPath.str().c_str());
+            return;
+        }
     }
+    if (!MoveFileExA(tmpPath.str().c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING))
+        DeleteFileA(tmpPath.str().c_str());
 }
 
 ID3DXBuffer* CPlugin::LoadShaderBytecodeFromFile(uint32_t checksum, char* prefix) {
@@ -13395,6 +13427,7 @@ ID3DXBuffer* CPlugin::LoadShaderBytecodeFromFile(uint32_t checksum, char* prefix
     if (!inFile.is_open()) return nullptr;
 
     std::streamsize size = inFile.tellg();
+    if (size <= 0) return nullptr; // Milkilla: archivo vacio o ilegible
     inFile.seekg(0, std::ios::beg);
 
     if (SUCCEEDED(D3DXCreateBuffer((UINT)size, &pBuffer))) {

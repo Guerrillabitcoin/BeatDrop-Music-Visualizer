@@ -28,7 +28,8 @@ struct MilkillaFxV1 {
     uint64_t readerTickMs;   // 32  el visualizador escribe GetTickCount64() cada frame
     float v[24];             // 40  valores 0..1 (ver MilkillaFxIndex)
     uint64_t clockQpc;       // 136 t100: instante (QueryPerformanceCounter) de la fase del reloj del panel
-    uint8_t pad[112];        // 144
+    float v2[24];            // 144 banco 2 (indices 22..45); solo valen si flags bit1 = 1
+    uint8_t pad[16];         // 240
 };
 #pragma pack(pop)
 static_assert(sizeof(MilkillaFxV1) == 256, "MilkillaFxV1 debe medir 256 bytes");
@@ -42,6 +43,11 @@ enum MilkillaFxIndex {
     MKFX_BARPHASE,  // 19  fase dentro del compas (0..1) en el instante clockQpc
     MKFX_BPM,       // 20  BPM / 300
     MKFX_DIV,       // 21  division / 8: 0 negra, 1 corchea, 2 semicorchea, 3 blanca, 4 solo el 1
+    // Banco 2 (flechas de pagina del Jam). Paneles antiguos no los mandan (flags bit1 = 0) -> neutros.
+    MKFX_SENS_BASS, MKFX_SENS_MID, MKFX_SENS_TREB, MKFX_SENS_GAIN, MKFX_SENS_SMOOTH, MKFX_SENS_PUNCH, // 22 Sensibilidad
+    MKFX_GLOW, MKFX_RGB, MKFX_GRAIN, MKFX_VIGNETTE, MKFX_SCAN, MKFX_POSTER,                         // 28 Textura
+    MKFX_TRAIL, MKFX_TUNNEL, MKFX_SWIRL, MKFX_DRIFTX, MKFX_DRIFTY, MKFX_WARPADD,                   // 34 Movimiento
+    MKFX_TINT_HUE, MKFX_TINT_AMT, MKFX_GAMMA, MKFX_TEMP, MKFX_SOLAR, MKFX_CRUSH,                   // 40 Ambiente
     MKFX_COUNT
 };
 
@@ -50,8 +56,13 @@ static const float kMilkillaFxNeutral[MKFX_COUNT] = {
     0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 1.0f,
     0.5f, 0.5f, 0.5f, 0.0f, 0.0f, 0.0f,
     0.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0.5f,
-    0.0f, 0.0f, 0.0f, 0.0f
+    0.0f, 0.0f, 0.0f, 0.0f,
+    0.5f, 0.5f, 0.5f, 0.5f, 0.0f, 0.5f,   // Sensibilidad
+    0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,   // Textura
+    0.0f, 0.5f, 0.5f, 0.5f, 0.5f, 0.0f,   // Movimiento
+    0.0f, 0.0f, 0.5f, 0.5f, 0.0f, 0.0f    // Ambiente
 };
+static_assert(sizeof(kMilkillaFxNeutral) / sizeof(float) == MKFX_COUNT, "neutros incompletos");
 
 struct MilkillaFxRaw {
     float v[MKFX_COUNT];
@@ -86,8 +97,9 @@ public:
             CloseHandle(h);
             if (w == WAIT_OBJECT_0) return out; // panel cerrado -> sin efectos
         }
+        const bool bank2 = (snap.flags & 2u) != 0;
         for (int i = 0; i < MKFX_COUNT; ++i) {
-            float x = snap.v[i];
+            float x = i < 24 ? snap.v[i] : (bank2 ? snap.v2[i - 24] : kMilkillaFxNeutral[i]);
             if (!(x == x)) x = kMilkillaFxNeutral[i];
             out.v[i] = x < 0.f ? 0.f : (x > 1.f ? 1.f : x);
         }
@@ -172,6 +184,18 @@ struct MilkillaFxState {
     float bright = 0.f, contrast = 1.f, sat = 1.f, invert = 0.f, flash = 0.f, dimmer = 1.f;
     float hue[3][4] = { {1,0,0,0}, {0,1,0,0}, {0,0,1,0} };
     bool  geomActive = false;
+    // banco 2: sensibilidad (se aplica a bass/mid/treb del motor)
+    float sensGain[3] = { 1.f, 1.f, 1.f };   // por banda, ya multiplicado por la ganancia general
+    float sensSmooth = 0.f;                   // 0 = sin suavizado .. 1 = muy suave
+    float sensPunch = 1.f;                    // exponente: <1 aplana, >1 da mas pegada
+    // banco 2: textura (composite) -> _mk_c6 (glow, rgb, grano, vineta), _mk_c7 (lineas, posterizar)
+    float glow = 0.f, rgb = 0.f, grain = 0.f, vignette = 0.f, scan = 0.f, poster = 0.f;
+    // banco 2: ambiente (composite) -> _mk_c8 (tinte rgb, cantidad), _mk_c9 (gamma, temperatura, solarizar, negros)
+    float tint[3] = { 1.f, 1.f, 1.f };
+    float tintAmt = 0.f, gamma = 1.f, temp = 0.f, solar = 0.f, crush = 0.f;
+    // banco 2: movimiento (malla de warp + estela en el warp shader -> _mk_w0)
+    float trail = 0.f;                        // 0 .. 0.985: cuanto de la imagen anterior se conserva
+    float tunnel = 0.f, swirl = 0.f, driftX = 0.f, driftY = 0.f, warpAdd = 0.f;
 };
 
 class MilkillaFxEngine {
@@ -231,12 +255,88 @@ public:
         s.bulge = (v[MKFX_BULGE] - 0.5f) * 2.f;
         if (fabsf(s.bulge) < 0.03f) s.bulge = 0.f;
 
+        // --- Banco 2: Sensibilidad ---
+        {
+            float g = SensGain(v[MKFX_SENS_GAIN]);
+            s.sensGain[0] = SensGain(v[MKFX_SENS_BASS]) * g;
+            s.sensGain[1] = SensGain(v[MKFX_SENS_MID]) * g;
+            s.sensGain[2] = SensGain(v[MKFX_SENS_TREB]) * g;
+            s.sensSmooth = v[MKFX_SENS_SMOOTH];
+            s.sensPunch = powf(2.f, (v[MKFX_SENS_PUNCH] - 0.5f) * 2.f);      // 0.5 .. 2
+            if (fabsf(s.sensPunch - 1.f) < 0.03f) s.sensPunch = 1.f;
+        }
+        // --- Banco 2: Textura ---
+        s.glow = v[MKFX_GLOW];
+        s.rgb = v[MKFX_RGB];
+        s.grain = v[MKFX_GRAIN];
+        s.vignette = v[MKFX_VIGNETTE];
+        s.scan = v[MKFX_SCAN];
+        s.poster = v[MKFX_POSTER];
+        // --- Banco 2: Movimiento ---
+        s.trail = v[MKFX_TRAIL] < 0.02f ? 0.f : 0.80f + 0.185f * v[MKFX_TRAIL];   // 0.80 .. 0.985
+        s.tunnel = Centered(v[MKFX_TUNNEL]) * 0.08f;     // +-8 % de zoom por frame
+        s.swirl = Centered(v[MKFX_SWIRL]) * 0.08f;       // +-0.08 rad por frame
+        s.driftX = Centered(v[MKFX_DRIFTX]) * 0.03f;
+        s.driftY = Centered(v[MKFX_DRIFTY]) * 0.03f;
+        s.warpAdd = v[MKFX_WARPADD] * 3.f;
+        // --- Banco 2: Ambiente ---
+        {
+            float a = v[MKFX_TINT_HUE] * 6.2831853f;     // tono del tinte (rueda de color)
+            s.tint[0] = 0.5f + 0.5f * cosf(a);
+            s.tint[1] = 0.5f + 0.5f * cosf(a - 2.0943951f);
+            s.tint[2] = 0.5f + 0.5f * cosf(a + 2.0943951f);
+            s.tintAmt = v[MKFX_TINT_AMT];
+            s.gamma = powf(2.f, (v[MKFX_GAMMA] - 0.5f) * 2.f);           // 0.5 .. 2 (mas = mas oscuro)
+            if (fabsf(s.gamma - 1.f) < 0.03f) s.gamma = 1.f;
+            s.temp = Centered(v[MKFX_TEMP]) * 0.35f;                     // - frio .. + calido
+            s.solar = v[MKFX_SOLAR];
+            s.crush = v[MKFX_CRUSH] * 0.4f;                              // negros mas negros
+        }
+
         s.geomActive = fabsf(s.zoom - 1.f) > 1e-3f || fabsf(s.angle) > 1e-4f || fabsf(s.offX) > 1e-4f ||
                        fabsf(s.offY) > 1e-4f || s.mirror != 0 || s.wave > 1e-4f || s.bulge != 0.f;
         return s;
     }
 
     const MilkillaFxState& State() const { return m_state; }
+
+    // Banco 2: 0..1 con centro 0.5 = neutro -> -1..1, con zona muerta en el centro.
+    static float Centered(float x) {
+        float c = (x - 0.5f) * 2.f;
+        return fabsf(c) < 0.04f ? 0.f : c;
+    }
+
+    // Banco 2: ganancia de una banda. 0 = casi muda (0.05), 0.5 = normal (1), 1 = x2.5.
+    static float SensGain(float x) {
+        if (x < 0.f) x = 0.f; if (x > 1.f) x = 1.f;
+        if (fabsf(x - 0.5f) < 0.02f) return 1.f;
+        return x < 0.5f ? 0.05f + 0.95f * (x / 0.5f) : 1.f + 1.5f * ((x - 0.5f) / 0.5f);
+    }
+
+    // Banco 2: aplica la sensibilidad a los niveles de graves/medios/agudos (imm = instantaneos, avg = suavizados).
+    // fps para que el suavizado no dependa de los frames por segundo.
+    void ApplySensitivity(float imm[3], float avg[3], float fps) {
+        const MilkillaFxState& s = m_state;
+        float k = 1.f;
+        if (s.sensSmooth > 0.01f) {
+            // constante de tiempo 0 .. 0.6 s
+            float tau = 0.6f * s.sensSmooth * s.sensSmooth;
+            float dt = fps > 1.f ? 1.f / fps : 1.f / 60.f;
+            k = 1.f - expf(-dt / (tau > 1e-4f ? tau : 1e-4f));
+        }
+        for (int i = 0; i < 3; ++i) {
+            float g = s.sensGain[i];
+            float x = imm[i] < 0.f ? 0.f : imm[i];
+            float a = avg[i] < 0.f ? 0.f : avg[i];
+            if (s.sensPunch != 1.f) { x = powf(x, s.sensPunch); a = powf(a, s.sensPunch); }
+            x *= g; a *= g;
+            if (!m_sensInit) m_sensImm[i] = x;
+            m_sensImm[i] += (x - m_sensImm[i]) * k;
+            imm[i] = m_sensImm[i];
+            avg[i] = a;
+        }
+        m_sensInit = true;
+    }
 
     // t100b: intensidad del destello segun el strip (0..1): 0.08 .. 0.45 con curva al cuadrado.
     static float StrobePeak(float k) {
@@ -310,6 +410,8 @@ private:
     float m_spinAngle = 0.f;
     float m_strobePhase = 0.f;
     float m_waveTime = 0.f;
+    float m_sensImm[3] = { 1.f, 1.f, 1.f };
+    bool  m_sensInit = false;
     uint32_t m_rng = 0x9E3779B9u;
 
     double Rand() {
@@ -340,7 +442,11 @@ static const char kMilkillaFxCompDecl[] =
     "float4 _mk_c2;\n"
     "float4 _mk_c3;\n"
     "float4 _mk_c4;\n"
-    "float4 _mk_c5;\n";
+    "float4 _mk_c5;\n"
+    "float4 _mk_c6;\n"
+    "float4 _mk_c7;\n"
+    "float4 _mk_c8;\n"
+    "float4 _mk_c9;\n";
 
 // Va justo despues de "float3 ret = 0;" (antes del codigo del preset): transforma uv.
 static const char kMilkillaFxCompFirst[] =
@@ -365,3 +471,39 @@ static const char kMilkillaFxCompLast[] =
     "        _mkc = lerp(_mkc, 1 - _mkc, _mk_c1.w);\n"
     "        ret = (_mkc * (1.0 + 1.6 * _mk_c5.x) + 0.12 * _mk_c5.x) * _mk_c5.y;\n"
     "    }\n";
+
+// ---- Banco 2: textura + ambiente en el composite (segundo nivel: si el preset no compila con esto,
+//      se compila con los FX del banco 1 solamente, y si tampoco, sin nada) ----
+// _mk_c6 = (glow, rgb, grano, vineta)   _mk_c7 = (lineas, posterizar, 0, 0)
+// _mk_c8 = (tinte r, g, b, cantidad)    _mk_c9 = (gamma, temperatura, solarizar, negros)
+// Va despues del codigo del preset y antes del bloque de color del banco 1.
+static const char kMilkillaFxCompTex[] =
+    "    {\n"
+    "        float3 _mkm = tex2D(sampler_main, uv).xyz;\n"
+    "        float2 _mko = texsize.zw * float2(2.0 + 14.0 * _mk_c6.y, 0);\n"
+    "        ret.x += (tex2D(sampler_main, uv + _mko).x - _mkm.x) * _mk_c6.y * 1.5;\n"
+    "        ret.z += (tex2D(sampler_main, uv - _mko).z - _mkm.z) * _mk_c6.y * 1.5;\n"
+    "        float2 _mkg = texsize.zw * 5.0;\n"
+    "        float3 _mkb = tex2D(sampler_main, uv + _mkg).xyz + tex2D(sampler_main, uv - _mkg).xyz\n"
+    "                    + tex2D(sampler_main, uv + float2(_mkg.x, -_mkg.y)).xyz + tex2D(sampler_main, uv + float2(-_mkg.x, _mkg.y)).xyz;\n"
+    "        ret += max(_mkb * 0.25 - 0.3, 0) * _mk_c6.x * 2.5;\n"
+    "        float _mkl = dot(ret, float3(0.299, 0.587, 0.114));\n"
+    "        ret = lerp(ret, _mkl * _mk_c8.xyz * 1.7, _mk_c8.w);\n"
+    "        ret = pow(max(ret, 0.0001), _mk_c9.x);\n"
+    "        ret *= float3(1 + _mk_c9.y, 1, 1 - _mk_c9.y);\n"
+    "        ret = lerp(ret, 1 - abs(1 - 2 * saturate(ret)), _mk_c9.z);\n"
+    "        ret = max(ret - _mk_c9.w, 0) / (1 - _mk_c9.w);\n"
+    "        float _mkq = 2.0 + (1.0 - _mk_c7.y) * 14.0;\n"
+    "        ret = lerp(ret, floor(saturate(ret) * _mkq + 0.5) / _mkq, step(0.02, _mk_c7.y));\n"
+    "        ret *= 1.0 - _mk_c7.x * 0.6 * abs(frac(uv.y * texsize.y * 0.25) * 2 - 1);\n"
+    "        float2 _mkv = (uv - 0.5) * 1.5;\n"
+    "        ret *= 1.0 - _mk_c6.w * saturate(dot(_mkv, _mkv));\n"
+    "        float _mkn = frac(sin(dot(uv + frac(time * 7.13), float2(12.9898, 78.233))) * 43758.5453);\n"
+    "        ret += (_mkn - 0.5) * _mk_c6.z * 0.4;\n"
+    "    }\n";
+
+// ---- Banco 2: estela en el warp shader (la imagen anterior se conserva: rastros) ----
+// _mk_w0.x = 0 .. 0.985
+static const char kMilkillaFxWarpDecl[] = "float4 _mk_w0;\n";
+static const char kMilkillaFxWarpLast[] =
+    "    ret = max(ret, tex2D(sampler_main, uv).xyz * _mk_w0.x);\n";

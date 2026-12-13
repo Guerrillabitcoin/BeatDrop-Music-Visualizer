@@ -4203,16 +4203,35 @@ bool CPlugin::RecompilePShader(const char* szShadersText, PShaderInfo *si, int s
 
     if (!LoadShaderFromMemory( szShadersText, "PS", ver, &si->CT, (void**)&si->ptr, shaderType, bHardErrors, bCompileOnly))
     {
-        // Milkilla FX: si el composite no compila con los efectos, compilarlo tal cual (sin FX de color/caleido).
-        if (shaderType != SHADER_COMP || !m_bMilkillaFxInject)
+        // Milkilla FX: si el shader no compila con los efectos, se quitan por niveles:
+        //   composite: primero textura/ambiente (banco 2), luego tambien color/caleido (banco 1).
+        //   warp: la estela (banco 2).
+        if ((shaderType != SHADER_COMP && shaderType != SHADER_WARP) || !m_bMilkillaFxInject)
             return false;
         SafeRelease(si->CT);
         SafeRelease(si->ptr);
-        m_bMilkillaFxInject = false;
-        const bool ok = LoadShaderFromMemory( szShadersText, "PS", ver, &si->CT, (void**)&si->ptr, shaderType, bHardErrors, bCompileOnly);
-        m_bMilkillaFxInject = true;
-        MilkillaLog::Write(L"FX: el composite (%S) no compila con los efectos de color/caleido; %s sin ellos: %s",
-            ver, ok ? L"compilado" : L"TAMPOCO compila", MilkillaLog::LastPreset());
+        bool ok = false;
+        if (shaderType == SHADER_COMP && m_bMilkillaTexInject)
+        {
+            m_bMilkillaTexInject = false;
+            ok = LoadShaderFromMemory( szShadersText, "PS", ver, &si->CT, (void**)&si->ptr, shaderType, bHardErrors, bCompileOnly);
+            m_bMilkillaTexInject = true;
+            MilkillaLog::Write(L"FX: el composite (%S) no compila con textura/ambiente; %s solo con color/caleido: %s",
+                ver, ok ? L"compilado" : L"tampoco compila", MilkillaLog::LastPreset());
+            if (!ok)
+            {
+                SafeRelease(si->CT);
+                SafeRelease(si->ptr);
+            }
+        }
+        if (!ok)
+        {
+            m_bMilkillaFxInject = false;
+            ok = LoadShaderFromMemory( szShadersText, "PS", ver, &si->CT, (void**)&si->ptr, shaderType, bHardErrors, bCompileOnly);
+            m_bMilkillaFxInject = true;
+            MilkillaLog::Write(L"FX: el %s (%S) no compila con los efectos; %s sin ellos: %s",
+                shaderType == SHADER_COMP ? L"composite" : L"warp", ver, ok ? L"compilado" : L"TAMPOCO compila", MilkillaLog::LastPreset());
+        }
         if (!ok)
             return false;
     }
@@ -4951,8 +4970,14 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
     const char szLastLine0[]  = "    _return_value = float4(ret.xyz, _vDiffuse.w);";
     // Milkilla FX: solo en el composite de pixel shader, y solo si no estamos en el reintento sin FX.
     const bool bMilkillaFx = m_bMilkillaFxInject && shaderType == SHADER_COMP && szProfile[0] == 'p';
+    // Banco 2: textura + ambiente en el composite (se puede quitar sola si el preset no compila con ella)
+    const bool bMilkillaTex = bMilkillaFx && m_bMilkillaTexInject;
+    // Banco 2: estela en el warp shader
+    const bool bMilkillaWarp = m_bMilkillaFxInject && shaderType == SHADER_WARP && szProfile[0] == 'p';
     std::string milkFirst = std::string(szFirstLine0) + (bMilkillaFx ? std::string("\n") + kMilkillaFxCompFirst : std::string());
-    std::string milkLast = (bMilkillaFx ? std::string(kMilkillaFxCompLast) : std::string()) + szLastLine0;
+    std::string milkLast = (bMilkillaTex ? std::string(kMilkillaFxCompTex) : std::string()) +
+                           (bMilkillaFx ? std::string(kMilkillaFxCompLast) : std::string()) +
+                           (bMilkillaWarp ? std::string(kMilkillaFxWarpLast) : std::string()) + szLastLine0;
     const char* szFirstLine = milkFirst.c_str();
     const char* szLastLine = milkLast.c_str();
 
@@ -4994,6 +5019,11 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
     {
         lstrcpy(&szShaderText[writePos], szWarpDefines);
         writePos += lstrlen(szWarpDefines);
+        if (bMilkillaWarp)
+        {
+            lstrcpy(&szShaderText[writePos], kMilkillaFxWarpDecl);
+            writePos += lstrlen(kMilkillaFxWarpDecl);
+        }
     }
     else if (shaderType == SHADER_COMP && szProfile[0]=='p')
     {
@@ -12981,6 +13011,10 @@ void CPlugin::DoCustomSoundAnalysis()
             mysound.avg_rel[i] = m_frozenBeatDetection[i + 3];
         }
     }
+
+    // Milkilla banco 2: sensibilidad (graves / medios / agudos, ganancia, suavizado, pegada) desde el panel.
+    // En neutro no cambia nada.
+    m_milkillaFx.ApplySensitivity(mysound.imm_rel, mysound.avg_rel, GetFps());
 }
 
 void CPlugin::ToggleBeatDetectionFreeze(bool showNotification)

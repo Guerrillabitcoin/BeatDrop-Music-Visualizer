@@ -2554,6 +2554,14 @@ void CPlugin::ComputeGridAlphaValues()
 				float fSXR      = 1.0f + (fSX - 1.0f) * m_rates.stretch;
 				float fSYR      = 1.0f + (fSY - 1.0f) * m_rates.stretch;
 
+				// Milkilla banco 2 · Movimiento: tunel, remolino, deriva y deformacion sobre el bucle de feedback
+				{
+					const MilkillaFxState& mkm = m_milkillaFx.State();
+					fZoomR *= 1.0f + mkm.tunnel;
+					fRotR  += mkm.swirl;
+					fWarpR += mkm.warpAdd;
+				}
+
 				float fZoom2 = powf(fZoomR, powf(fZoomExpR, m_vertinfo[n].rad*2.0f - 1.0f));
 
 				// initial texcoords, w/built-in zoom factor
@@ -2598,8 +2606,8 @@ void CPlugin::ComputeGridAlphaValues()
 				v = u2*sin_rot + v2*cos_rot + fCY;
 
 				// translation:
-				u -= fDX;
-				v -= fDY;
+				u -= fDX + m_milkillaFx.State().driftX;   // Milkilla banco 2: deriva
+				v -= fDY + m_milkillaFx.State().driftY;
 
                 // undo aspect ratio fix:
 				if (!m_bScreenDependentRenderMode)
@@ -2949,6 +2957,13 @@ void CPlugin::WarpedBlit_Shaders(int nPass, bool bAlphaBlend, bool bFlipAlpha, b
         lpDevice->SetPixelShader (si->ptr);
 
         ApplyShaderParams( &(si->params), si->CT, state );
+
+        // Milkilla banco 2 · Movimiento: estela (cuanto se conserva de la imagen anterior).
+        if (si->CT)
+        {
+            D3DXVECTOR4 mkw0(m_milkillaFx.State().trail, 0, 0, 0);
+            si->CT->SetVector(lpDevice, "_mk_w0", &mkw0);
+        }
 
         // Hurl the triangles at the video card.
         // We're going to un-index it, so that we don't stress any crappy (AHEM intel g33)
@@ -6566,6 +6581,15 @@ void CPlugin::ShowToUser_Shaders(int nPass, bool bAlphaBlend, bool bFlipAlpha, b
             si->CT->SetVector(lpDevice, "_mk_c3", &mk3);
             si->CT->SetVector(lpDevice, "_mk_c4", &mk4);
             si->CT->SetVector(lpDevice, "_mk_c5", &mk5);
+            // Banco 2: textura y ambiente
+            D3DXVECTOR4 mk6(mkfx.glow, mkfx.rgb, mkfx.grain, mkfx.vignette);
+            D3DXVECTOR4 mk7(mkfx.scan, mkfx.poster, 0, 0);
+            D3DXVECTOR4 mk8(mkfx.tint[0], mkfx.tint[1], mkfx.tint[2], mkfx.tintAmt);
+            D3DXVECTOR4 mk9(mkfx.gamma, mkfx.temp, mkfx.solar, mkfx.crush);
+            si->CT->SetVector(lpDevice, "_mk_c6", &mk6);
+            si->CT->SetVector(lpDevice, "_mk_c7", &mk7);
+            si->CT->SetVector(lpDevice, "_mk_c8", &mk8);
+            si->CT->SetVector(lpDevice, "_mk_c9", &mk9);
         }
 
         // Hurl the triangles at the video card.

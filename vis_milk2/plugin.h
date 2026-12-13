@@ -629,6 +629,7 @@ public:
         MilkillaFxReader    m_milkillaFxReader;
         MilkillaFxEngine    m_milkillaFx;
         double              m_milkillaFxPrevReal = -1.0;
+        bool                m_bMilkillaTexInject = true;  // false = composite sin textura/ambiente del banco 2 (reintento)
         bool                m_bMilkillaFxInject = true;   // false = compilar el composite sin el codigo FX (reintento)
 
         float		m_fStartTime;

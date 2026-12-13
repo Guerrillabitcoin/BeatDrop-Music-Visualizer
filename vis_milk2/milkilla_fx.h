@@ -28,7 +28,7 @@ struct MilkillaFxV1 {
     uint64_t readerTickMs;   // 32  el visualizador escribe GetTickCount64() cada frame
     float v[24];             // 40  valores 0..1 (ver MilkillaFxIndex)
     uint64_t clockQpc;       // 136 t100: instante (QueryPerformanceCounter) de la fase del reloj del panel
-    float v2[24];            // 144 banco 2 (indices 22..45); solo valen si flags bit1 = 1
+    float v2[24];            // 144 indices 24..47 (v[22..23] + v2 = banco 2); solo valen si flags bit1 = 1
     uint8_t pad[16];         // 240
 };
 #pragma pack(pop)
@@ -99,7 +99,10 @@ public:
         }
         const bool bank2 = (snap.flags & 2u) != 0;
         for (int i = 0; i < MKFX_COUNT; ++i) {
-            float x = i < 24 ? snap.v[i] : (bank2 ? snap.v2[i - 24] : kMilkillaFxNeutral[i]);
+            // 0..21 = banco 1 + reloj (siempre); 22.. = banco 2, solo si el panel lo manda (flags bit1)
+            float x = i < MKFX_SENS_BASS ? snap.v[i]
+                    : !bank2 ? kMilkillaFxNeutral[i]
+                    : (i < 24 ? snap.v[i] : snap.v2[i - 24]);
             if (!(x == x)) x = kMilkillaFxNeutral[i];
             out.v[i] = x < 0.f ? 0.f : (x > 1.f ? 1.f : x);
         }

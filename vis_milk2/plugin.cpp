@@ -1326,6 +1326,13 @@ void CPlugin::MyPreInitialize()
     // OpenSpoutConsole(); // Empty console
 
 	sprintf(WinampSenderName, "BeatDrop");
+	// Milkilla: cada deck manda su propio Spout (MilkillaDeck1 / MilkillaDeck2) para que el panel los mezcle en la GPU.
+	{
+		wchar_t mkDeck[8] = { 0 };
+		DWORD mkN = GetEnvironmentVariableW(L"MILKILLA_DECK", mkDeck, 8);
+		if (mkN > 0 && mkN < 8 && (mkDeck[0] == L'1' || mkDeck[0] == L'2'))
+			sprintf(WinampSenderName, "MilkillaDeck%c", (char)mkDeck[0]);
+	}
 	bInitialized = false;
 	bSpoutOut = true; // User on/off toggle
 	bSpoutChanged = false; // set to write config on exit

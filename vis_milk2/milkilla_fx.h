@@ -67,6 +67,7 @@ static_assert(sizeof(kMilkillaFxNeutral) / sizeof(float) == MKFX_COUNT, "neutros
 struct MilkillaFxRaw {
     float v[MKFX_COUNT];
     bool connected = false;
+    bool straighten = false; // t116: flags bit2 = el panel pide enderezar el giro acumulado
     uint64_t clockQpc = 0;   // t100
     MilkillaFxRaw() { memcpy(v, kMilkillaFxNeutral, sizeof(v)); }
 };
@@ -107,6 +108,7 @@ public:
             out.v[i] = x < 0.f ? 0.f : (x > 1.f ? 1.f : x);
         }
         out.clockQpc = snap.clockQpc;
+        out.straighten = (snap.flags & 4u) != 0;
         out.connected = true;
         m_view->readerPid = GetCurrentProcessId();
         m_view->readerTickMs = GetTickCount64();
@@ -223,6 +225,13 @@ public:
         if (fabsf(spin) < 0.04f) spin = 0.f;                              // zona muerta en el centro
         m_spinAngle += spin * spin * (spin < 0 ? -1.f : 1.f) * 6.2831853f * 1.5f * dt; // hasta 1.5 vueltas/s
         if (m_spinAngle > 62.831853f || m_spinAngle < -62.831853f) m_spinAngle = fmodf(m_spinAngle, 6.2831853f);
+        // t116: con el giro parado y el panel pidiendo reset, volver suave a la vuelta entera mas cercana (imagen recta)
+        if (r.straighten && spin == 0.f && m_spinAngle != 0.f) {
+            float a = fmodf(m_spinAngle, 6.2831853f);
+            if (a > 3.1415927f) a -= 6.2831853f; else if (a < -3.1415927f) a += 6.2831853f;
+            a *= expf(-5.f * dt);
+            m_spinAngle = fabsf(a) < 1e-3f ? 0.f : a;
+        }
         s.angle = (v[MKFX_ROTATE] - 0.5f) * 6.2831853f + m_spinAngle;
         s.kaleidoN = v[MKFX_KALEIDO] < 0.05f ? 0.f : floorf(2.f + v[MKFX_KALEIDO] * 10.f + 0.5f);
         int m = (int)(v[MKFX_MIRROR] * 4.f);

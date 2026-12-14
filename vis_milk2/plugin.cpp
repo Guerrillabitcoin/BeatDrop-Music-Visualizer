@@ -4021,7 +4021,7 @@ void CShaderParams::CacheParams(LPD3DXCONSTANTTABLE pCT, bool bHardErrors, std::
 		                wchar_t buf[2048], title[64];
                         swprintf(buf, wasabiApiLangString(IDS_COULD_NOT_LOAD_TEXTURE_X), szRootName, szExtsWithSlashes);
 		                g_plugin.dumpmsg(buf);
-                        if (bHardErrors)
+                        if (false && bHardErrors) // Milkilla: sin ventanas modales (colgaban la deck)
 		                    MessageBoxW(g_plugin.GetPluginWindow(), buf, wasabiApiLangString(IDS_MILKDROP_ERROR,title,64), MB_OK|MB_SETFOREGROUND|MB_TOPMOST );
                         else {
                             g_plugin.AddError(buf, 6.0f, ERR_PRESET, true);
@@ -5245,7 +5245,7 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
             }
             SafeRelease(m_pShaderCompileErrors);
             dumpmsg(temp);
-            if (bHardErrors)
+            if (false && bHardErrors) // Milkilla: sin ventanas modales (colgaban la deck)
                 MessageBoxW(GetPluginWindow(), temp, wasabiApiLangString(IDS_MILKDROP_ERROR, title, 64), MB_OK | MB_SETFOREGROUND | MB_TOPMOST);
             else {
                 AddError(temp, 8.0f, ERR_PRESET, true);
@@ -5299,7 +5299,7 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
             wchar_t temp[512];
             wasabiApiLangString(IDS_ERROR_CREATING_SHADER, temp, MAX_SHADER_COMPILER_TEXT_LEN);
             //dumpmsg(temp);
-            if (bHardErrors)
+            if (false && bHardErrors) // Milkilla: sin ventanas modales (colgaban la deck)
                 MessageBoxW(GetPluginWindow(), temp, wasabiApiLangString(IDS_MILKDROP_ERROR, title, 64), MB_OK | MB_SETFOREGROUND | MB_TOPMOST);
             else {
                 AddError(temp, 6.0f, ERR_PRESET, true);

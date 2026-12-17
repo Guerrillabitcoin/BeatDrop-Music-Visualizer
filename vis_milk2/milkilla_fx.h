@@ -382,7 +382,9 @@ public:
     }
 
     // Transforma una coordenada de textura (u,v en 0..1) del pase composite. w,h = tamano de la ventana.
-    static void TransformUV(const MilkillaFxState& s, float& u, float& v, float w, float h) {
+    // t132: affineInShader = zoom, rotar, giro y desplazar los hace el shader DESPUES del caleidoscopio (ver kMilkillaFxCompFirstK).
+    // Asi el dibujo del caleidoscopio se queda siempre en el centro de la pantalla y lo que se mueve es lo de dentro.
+    static void TransformUV(const MilkillaFxState& s, float& u, float& v, float w, float h, bool affineInShader = false) {
         if (!s.geomActive) return;
         // espejo en coordenadas de pantalla (la malla tiene una columna/fila de vertices justo en 0.5)
         if (s.mirror & 1) u = 0.5f - fabsf(u - 0.5f);
@@ -398,8 +400,16 @@ public:
         }
         // ondas
         if (s.wave > 0.f) {
-            x += s.wave * w * sinf(v * 9.42478f + s.waveTime * 2.1f);
-            y += s.wave * h * sinf(u * 7.85398f + s.waveTime * 1.7f);
+            // t132: el centro no se mueve con las ondas (crecen hasta un cuarto de pantalla del centro)
+            float k = half > 0.f ? 2.f * sqrtf(x * x + y * y) / half : 1.f;
+            if (k > 1.f) k = 1.f;
+            x += k * s.wave * w * sinf(v * 9.42478f + s.waveTime * 2.1f);
+            y += k * s.wave * h * sinf(u * 7.85398f + s.waveTime * 1.7f);
+        }
+        if (affineInShader) {
+            u = x / w + 0.5f;
+            v = y / h + 0.5f;
+            return;
         }
         // zoom + rotacion
         float c = cosf(s.angle), sn = sinf(s.angle);
@@ -458,7 +468,8 @@ static const char kMilkillaFxCompDecl[] =
     "float4 _mk_c6;\n"
     "float4 _mk_c7;\n"
     "float4 _mk_c8;\n"
-    "float4 _mk_c9;\n";
+    "float4 _mk_c9;\n"
+    "float4 _mk_ca;\n";   // t132: (cos/zoom, sen/zoom, desplazar x, desplazar y); solo lo usa kMilkillaFxCompFirstK
 
 // Va justo despues de "float3 ret = 0;" (antes del codigo del preset): transforma uv.
 static const char kMilkillaFxCompFirst[] =
@@ -472,6 +483,25 @@ static const char kMilkillaFxCompFirst[] =
     "        float _mka = abs(fmod(atan2(_mkd.y, _mkd.x) + 62.831853, _mks) - 0.5 * _mks);\n"
     "        float2 _mkk = float2(cos(_mka), sin(_mka)) * _mkr / _mk_c0.zw + 0.5;\n"
     "        _uv.xy = (_mk_c0.x > 1.5) ? _mkk : _mkp;\n"
+    "    }\n";
+
+// t132: igual, pero con el caleidoscopio en coordenadas de PANTALLA: primero los gajos y luego zoom / giro / desplazar dentro.
+// Solo con el nivel completo (banco 2); si un preset no compila con el, se usa la version de arriba, que gasta menos instrucciones.
+// El motor sabe cual lleva cada preset mirando si el shader usa _mk_ca.
+static const char kMilkillaFxCompFirstK[] =
+    "    {\n"
+    "        float2 _mkp = _uv.xy;\n"
+    "        float2 _mkcell = max(_mk_c0.y, 1) * _mk_c0.zw;\n"
+    "        _mkp = (_mk_c0.y > 0) ? (floor(_mkp * _mkcell) + 0.5) / _mkcell : _mkp;\n"
+    "        float2 _mkd = (_mkp - 0.5) * _mk_c0.zw;\n"
+    "        float _mkr = length(_mkd);\n"
+    "        float _mks = 6.2831853 / max(_mk_c0.x, 1);\n"
+    "        float _mka = abs(fmod(atan2(_mkd.y, _mkd.x) + 62.831853, _mks) - 0.5 * _mks);\n"
+    "        float2 _mkg = float2(cos(_mka), sin(_mka)) * _mkr;\n"
+    "        _mkg = float2(_mkg.x * _mk_ca.x - _mkg.y * _mk_ca.y, _mkg.x * _mk_ca.y + _mkg.y * _mk_ca.x);\n"
+    "        _mkg = _mkg / _mk_c0.zw + 0.5 - _mk_ca.zw;\n"
+    "        _mkg = 1 - abs(frac(_mkg * 0.5) * 2 - 1);\n"
+    "        _uv.xy = (_mk_c0.x > 1.5) ? _mkg : _mkp;\n"
     "    }\n";
 
 // Va justo antes de "_return_value = ...": color sobre ret.

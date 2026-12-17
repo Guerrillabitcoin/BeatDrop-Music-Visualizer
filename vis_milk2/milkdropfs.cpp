@@ -6566,8 +6566,15 @@ void CPlugin::ShowToUser_Shaders(int nPass, bool bAlphaBlend, bool bFlipAlpha, b
         // Milkilla FX: constantes del composite (siempre, aunque esten en neutro: el shader las usa).
         const MilkillaFxState& mkfx = m_milkillaFx.State();
         const float mkW = (float)GetWidth(), mkH = (float)GetHeight();
+        bool mkAffineInShader = false;   // t132: con caleidoscopio, zoom/giro/desplazar van dentro de los gajos
         if (si->CT)
         {
+            if (mkfx.kaleidoN > 1.5f && si->CT->GetConstantByName(NULL, "_mk_ca") != NULL)
+            {
+                const float mkZ = mkfx.zoom > 0.01f ? mkfx.zoom : 0.01f;
+                D3DXVECTOR4 mka(cosf(mkfx.angle) / mkZ, sinf(mkfx.angle) / mkZ, mkfx.offX, mkfx.offY);
+                mkAffineInShader = SUCCEEDED(si->CT->SetVector(lpDevice, "_mk_ca", &mka));
+            }
             const float mkMin = max(1.0f, min(mkW, mkH));
             D3DXVECTOR4 mk0(mkfx.kaleidoN, mkfx.pixelCells, max(1.0f, mkW) / mkMin, max(1.0f, mkH) / mkMin);
             D3DXVECTOR4 mk1(mkfx.bright, mkfx.contrast, mkfx.sat, mkfx.invert);
@@ -6612,7 +6619,7 @@ void CPlugin::ShowToUser_Shaders(int nPass, bool bAlphaBlend, bool bFlipAlpha, b
                 {
                     tempv[i] = m_comp_verts[ m_comp_indices[src_idx++] ];
                     // Milkilla FX: zoom / rotar / giro / desplazar / temblor / espejo / ondas / ojo de pez
-                    MilkillaFxEngine::TransformUV(mkfx, tempv[i].tu, tempv[i].tv, mkW, mkH);
+                    MilkillaFxEngine::TransformUV(mkfx, tempv[i].tu, tempv[i].tv, mkW, mkH, mkAffineInShader);
                     i++;
                 }
                 if (bCullTiles)

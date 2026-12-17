@@ -4981,7 +4981,7 @@ bool CPlugin::LoadShaderFromMemory( const char* szOrigShaderText, char* szFn, ch
     const bool bMilkillaTex = bMilkillaFx && m_bMilkillaTexInject;
     // Banco 2: estela en el warp shader
     const bool bMilkillaWarp = m_bMilkillaFxInject && shaderType == SHADER_WARP && szProfile[0] == 'p';
-    std::string milkFirst = std::string(szFirstLine0) + (bMilkillaFx ? std::string("\n") + kMilkillaFxCompFirst : std::string());
+    std::string milkFirst = std::string(szFirstLine0) + (bMilkillaFx ? std::string("\n") + (bMilkillaTex ? kMilkillaFxCompFirstK : kMilkillaFxCompFirst) : std::string());
     std::string milkLast = (bMilkillaTex ? std::string(kMilkillaFxCompTex) : std::string()) +
                            (bMilkillaFx ? std::string(kMilkillaFxCompLast) : std::string()) +
                            (bMilkillaWarp ? std::string(kMilkillaFxWarpLast) : std::string()) + szLastLine0;

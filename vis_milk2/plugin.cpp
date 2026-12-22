@@ -1702,6 +1702,7 @@ void CPlugin::MyReadConfig()
 	m_bTexSizeWasAutoPow2   = (m_nTexSizeX == -2);
 	m_bTexSizeWasAutoExact = (m_nTexSizeX == -1);
     m_bEnableTexSizeSnapping = GetPrivateProfileIntW(L"settings", L"bEnableTexSizeSnapping", m_bEnableTexSizeSnapping, pIni);
+    m_bMilkillaZoomReal = GetPrivateProfileIntW(L"settings", L"bMilkillaZoomReal", 1, pIni) != 0;
 	m_nTexBitsPerCh = GetPrivateProfileIntW(L"settings", L"nTexBitsPerCh", m_nTexBitsPerCh, pIni);
     m_bAnisotropicFiltering = GetPrivateProfileIntW(L"settings", L"bAnisotropicFiltering", m_bAnisotropicFiltering, pIni);
     m_nMaxAnisotropy = GetPrivateProfileIntW(L"settings", L"nMaxAnisotropy", m_nMaxAnisotropy, pIni);

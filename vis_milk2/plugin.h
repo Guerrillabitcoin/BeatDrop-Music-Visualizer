@@ -629,6 +629,11 @@ public:
         MilkillaFxReader    m_milkillaFxReader;
         MilkillaFxEngine    m_milkillaFx;
         double              m_milkillaFxPrevReal = -1.0;
+        // Zoom real: reparto del zoom entre warp y composite en la escena que se esta dibujando
+        MilkillaFxEngine::RealZoom m_milkillaZoom;
+        bool                m_bMilkillaZoomReal = true;   // beatdrop.ini [settings] bMilkillaZoomReal=0 = zoom como antes
+        std::wstring        m_milkillaZoomLogged;         // ultimo preset anotado en beatdrop.log
+        void                UpdateMilkillaZoom();
         bool                m_bMilkillaTexInject = true;  // false = composite sin textura/ambiente del banco 2 (reintento)
         bool                m_bMilkillaFxInject = true;   // false = compilar el composite sin el codigo FX (reintento)
 

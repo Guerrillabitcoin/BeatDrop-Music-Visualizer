@@ -419,6 +419,73 @@ public:
         v = Fold(yr / h + 0.5f - s.offY);
     }
 
+    // ---- Zoom real: acercarse ANTES de dibujar ----
+    // Al ampliar, el composite estira una imagen ya dibujada y salen escalones. Si el warp del preset dibuja la
+    // escena entera desde uv (sin leer la imagen anterior), el warp puede dibujar solo la zona visible a resolucion
+    // completa. La ampliacion se reparte: `zoom` y (kx, ky) van en el warp; `rest` es lo que queda para el composite.
+    // La imagen resultante es la misma que antes, con mas detalle.
+    struct RealZoom {
+        bool  active = false;
+        float zoom = 1.f;              // ampliacion en el warp
+        float kx = 0.f, ky = 0.f;      // centro de la zona visible, respecto a 0.5
+        MilkillaFxState rest;          // efectos para el composite
+    };
+
+    // affineInShader: el caleidoscopio lleva zoom / giro / desplazar dentro de los gajos (constante _mk_ca).
+    static RealZoom SplitZoom(const MilkillaFxState& s, float w, float h, bool affineInShader) {
+        RealZoom r;
+        r.rest = s;
+        if (s.zoom <= 1.f || w <= 0.f || h <= 0.f) return r;
+        if (s.pixelCells > 0.f || s.trail > 0.f) return r;          // Pixelar amplia sus celdas; la estela lee la imagen anterior
+        const bool kaleido = s.kaleidoN > 1.5f;
+        if (kaleido && !affineInShader) return r;                   // orden antiguo: el caleidoscopio va despues del zoom
+
+        // Cuanto sobresale de la pantalla lo que pide el composite sin zoom (1 = nada). El warp deja ese margen.
+        float ex = 0.f, ey = 0.f;
+        const float hw = 0.5f * w, hh = 0.5f * h;
+        if (kaleido) {
+            const float R = sqrtf(hw * hw + hh * hh);
+            const float half = 3.14159265f / s.kaleidoN;            // angulos 0 .. medio gajo
+            for (int i = 0; i <= 16; ++i) {
+                const float a = s.angle + half * i / 16.f;
+                ex = max(ex, fabsf(cosf(a)) * R);
+                ey = max(ey, fabsf(sinf(a)) * R);
+            }
+        } else {
+            const float c = fabsf(cosf(s.angle)), sn = fabsf(sinf(s.angle));
+            ex = hw * c + hh * sn;
+            ey = hw * sn + hh * c;
+        }
+        float margin = max(ex / hw, ey / hh);
+        if (kaleido) margin *= 1.01f;                               // muestreo por angulos
+        margin *= 1.f + 2.f * s.wave;                               // ondas: hasta `wave` de pantalla por lado
+        if (s.bulge < 0.f) margin *= 1.f - 0.15f * s.bulge;         // pellizco: maximo en el borde corto
+
+        const float zw = s.zoom / margin;
+        if (zw <= 1.02f) return r;
+        const float lim = 0.5f * (1.f - 1.f / zw);                  // la zona visible no se sale del dibujo original
+        r.active = true;
+        r.zoom = zw;
+        r.kx = max(-lim, min(lim, -s.offX));
+        r.ky = max(-lim, min(lim, -s.offY));
+        r.rest.zoom = s.zoom / zw;
+        r.rest.offX = (s.offX + r.kx) * zw;
+        r.rest.offY = (s.offY + r.ky) * zw;
+        r.rest.geomActive = fabsf(r.rest.zoom - 1.f) > 1e-3f || fabsf(s.angle) > 1e-4f || fabsf(r.rest.offX) > 1e-4f ||
+                            fabsf(r.rest.offY) > 1e-4f || s.mirror != 0 || s.wave > 1e-4f || s.bulge != 0.f;
+        return r;
+    }
+
+    // true si el texto del warp dibuja solo a partir de uv: no lee la imagen anterior ni los desenfoques,
+    // ni usa las coordenadas que no pasan por el zoom (uv_orig, rad, ang).
+    static bool WarpIsProcedural(const char* text) {
+        if (!text || !strstr(text, "uv")) return false;
+        static const char* const kReads[] = { "main", "GetPixel", "GetBlur", "sampler_blur", "uv_orig" };
+        for (const char* k : kReads)
+            if (strstr(text, k)) return false;
+        return !HasWord(text, "rad") && !HasWord(text, "ang");
+    }
+
     // t100b: al desplazar / alejar / rotar, lo que queda fuera de la imagen se ve en espejo
     // (antes podia salir blanco o con cortes segun el preset).
     static float Fold(float t) {
@@ -428,6 +495,16 @@ public:
     }
 
 private:
+    static bool IsIdent(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    }
+    static bool HasWord(const char* text, const char* word) {
+        const size_t n = strlen(word);
+        for (const char* p = text; (p = strstr(p, word)) != NULL; p += n)
+            if ((p == text || !IsIdent(p[-1])) && !IsIdent(p[n])) return true;
+        return false;
+    }
+
     MilkillaFxState m_state;
     float m_spinAngle = 0.f;
     float m_strobePhase = 0.f;

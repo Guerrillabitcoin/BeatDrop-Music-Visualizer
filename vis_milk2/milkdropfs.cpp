@@ -2408,8 +2408,43 @@ void CPlugin::BlurPasses()
     m_nHighestBlurTexUsedThisFrame = 0;
 }
 
+// Decide si el zoom de la barra se hace dibujando (warp) o ampliando (composite) en esta escena.
+void CPlugin::UpdateMilkillaZoom()
+{
+    const MilkillaFxState& fx = m_milkillaFx.State();
+    m_milkillaZoom = MilkillaFxEngine::RealZoom();
+    m_milkillaZoom.rest = fx;
+    if (!m_bMilkillaZoomReal || fx.zoom <= 1.0f || !m_pState || m_pState->m_bBlending)
+        return;
+
+    const PShaderSet& shaders = m_renderingTransitionOutgoing ? m_OldShaders : m_shaders;
+    bool ok = m_pState->m_nWarpPSVersion > 0 && m_pState->m_nCompPSVersion > 0 &&
+              shaders.warp.ptr && shaders.warp.ptr != m_fallbackShaders_ps.warp.ptr &&   // el de reserva lee la imagen anterior
+              shaders.comp.CT && !m_pState->m_pp_codehandle &&
+              MilkillaFxEngine::WarpIsProcedural(m_pState->m_szWarpShadersText);
+
+    // Lo que se pinta encima del warp no pasa por su zoom.
+    ok = ok && *m_pState->var_pf_wave_a <= 0.001 && *m_pState->var_pf_mv_a <= 0.001 &&
+         *m_pState->var_pf_ob_a <= 0.001 && *m_pState->var_pf_ib_a <= 0.001 && *m_pState->var_pf_darken_center <= 0.0;
+    for (int i = 0; ok && i < MAX_CUSTOM_SHAPES; ++i) ok = !m_pState->m_shape[i].enabled;
+    for (int i = 0; ok && i < MAX_CUSTOM_WAVES; ++i)  ok = !m_pState->m_wave[i].enabled;
+
+    if (ok)
+    {
+        const bool affineInShader = fx.kaleidoN > 1.5f && shaders.comp.CT->GetConstantByName(NULL, "_mk_ca") != NULL;
+        m_milkillaZoom = MilkillaFxEngine::SplitZoom(fx, (float)GetWidth(), (float)GetHeight(), affineInShader);
+    }
+    if (fx.zoom > 1.2f && !m_renderingTransitionOutgoing && m_milkillaZoomLogged != m_pState->m_szDesc)
+    {
+        m_milkillaZoomLogged = m_pState->m_szDesc;
+        MilkillaLog::Write(L"zoom x%.2f %s: %s", fx.zoom, m_milkillaZoom.active ? L"real" : L"ampliado", m_pState->m_szDesc);
+    }
+}
+
 void CPlugin::ComputeGridAlphaValues()
 {
+    UpdateMilkillaZoom();
+
     float fBlend = m_pState->m_fBlendProgress;//max(0,min(1,(m_pState->m_fBlendProgress*1.6f - 0.3f)));
     /*switch(code) //if (nPassOverride==0)
     {
@@ -2568,15 +2603,23 @@ void CPlugin::ComputeGridAlphaValues()
 				float fZoom2Inv = 1.0f/fZoom2;
 				float u, v;
 
+				// Milkilla: zoom real. Con el zoom activo la malla cubre solo la zona visible.
+				float fVX = m_verts[n].x, fVY = m_verts[n].y;
+				if (m_milkillaZoom.active)
+				{
+					fVX = fVX/m_milkillaZoom.zoom + 2.0f*m_milkillaZoom.kx;
+					fVY = fVY/m_milkillaZoom.zoom - 2.0f*m_milkillaZoom.ky;
+				}
+
 				if (m_bScreenDependentRenderMode)
 				{
-					u = m_verts[n].x*0.5f*fZoom2Inv+0.5f;
-					v = -m_verts[n].y*0.5f*fZoom2Inv+0.5f;
+					u = fVX*0.5f*fZoom2Inv+0.5f;
+					v = -fVY*0.5f*fZoom2Inv+0.5f;
 				}
 				else
 				{
-					u = m_verts[n].x*m_fAspectX*0.5f*fZoom2Inv+0.5f;
-					v = -m_verts[n].y*m_fAspectY*0.5f*fZoom2Inv+0.5f;
+					u = fVX*m_fAspectX*0.5f*fZoom2Inv+0.5f;
+					v = -fVY*m_fAspectY*0.5f*fZoom2Inv+0.5f;
 				}
                     //float u_orig = u;
                     //float v_orig = v;
@@ -2590,10 +2633,10 @@ void CPlugin::ComputeGridAlphaValues()
 				// warping:
 				//if (fWarp > 0.001f || fWarp < -0.001f)
 				//{
-					u += fWarpR*0.0035f*sinf(fWarpTime*0.333f + fWarpScaleInv*(m_verts[n].x*f[0] - m_verts[n].y*f[3]));
-					v += fWarpR*0.0035f*cosf(fWarpTime*0.375f - fWarpScaleInv*(m_verts[n].x*f[2] + m_verts[n].y*f[1]));
-					u += fWarpR*0.0035f*cosf(fWarpTime*0.753f - fWarpScaleInv*(m_verts[n].x*f[1] - m_verts[n].y*f[2]));
-					v += fWarpR*0.0035f*sinf(fWarpTime*0.825f + fWarpScaleInv*(m_verts[n].x*f[0] + m_verts[n].y*f[3]));
+					u += fWarpR*0.0035f*sinf(fWarpTime*0.333f + fWarpScaleInv*(fVX*f[0] - fVY*f[3]));
+					v += fWarpR*0.0035f*cosf(fWarpTime*0.375f - fWarpScaleInv*(fVX*f[2] + fVY*f[1]));
+					u += fWarpR*0.0035f*cosf(fWarpTime*0.753f - fWarpScaleInv*(fVX*f[1] - fVY*f[2]));
+					v += fWarpR*0.0035f*sinf(fWarpTime*0.825f + fWarpScaleInv*(fVX*f[0] + fVY*f[3]));
 				//}
 
 				// rotation:
@@ -2617,8 +2660,8 @@ void CPlugin::ComputeGridAlphaValues()
 				}
 
 				// final half-texel-offset translation:
-				u += texel_offset_x;
-				v += texel_offset_y;
+				u += texel_offset_x / m_milkillaZoom.zoom;
+				v += texel_offset_y / m_milkillaZoom.zoom;
 
                 if (rep==0)
 				{
@@ -6564,7 +6607,8 @@ void CPlugin::ShowToUser_Shaders(int nPass, bool bAlphaBlend, bool bFlipAlpha, b
         ApplyShaderParams( &(si->params), si->CT, state );
 
         // Milkilla FX: constantes del composite (siempre, aunque esten en neutro: el shader las usa).
-        const MilkillaFxState& mkfx = m_milkillaFx.State();
+        // Con zoom real, el warp ya ha hecho su parte: aqui va solo el resto.
+        const MilkillaFxState& mkfx = m_milkillaZoom.rest;
         const float mkW = (float)GetWidth(), mkH = (float)GetHeight();
         bool mkAffineInShader = false;   // t132: con caleidoscopio, zoom/giro/desplazar van dentro de los gajos
         if (si->CT)
